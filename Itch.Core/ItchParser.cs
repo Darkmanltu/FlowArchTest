@@ -13,18 +13,6 @@ public static class ItchParser
         }
 
         var type = message[0];
-        if (type is (byte)'S' or (byte)'W')
-        {
-            RequireLength(message, 8);
-            return new ItchMessage(type, 0, ReadUInt48(message.Slice(1, 6)));
-        }
-
-        if (type == (byte)'B')
-        {
-            RequireLength(message, 9);
-            return new ItchMessage(type, 0, 0);
-        }
-
         if (message.Length < 11)
         {
             throw new InvalidDataException($"ITCH message type {(char)type} is shorter than its common header.");
@@ -35,6 +23,9 @@ public static class ItchParser
 
         return type switch
         {
+            (byte)'S' or (byte)'W' => ParseHeaderOnly(message, type, locate, timestamp, 12),
+            (byte)'B' => ParseHeaderOnly(message, type, locate, timestamp, 19),
+            (byte)'U' => ParseReplace(message, type, locate, timestamp),
             (byte)'A' => ParseAdd(message, type, locate, timestamp, hasAttribution: false),
             (byte)'F' => ParseAdd(message, type, locate, timestamp, hasAttribution: true),
             (byte)'P' => ParseTrade(message, type, locate, timestamp),
@@ -46,6 +37,30 @@ public static class ItchParser
             (byte)'R' => ParseStockDirectory(message, type, locate, timestamp),
             _ => new ItchMessage(type, locate, timestamp)
         };
+    }
+
+    private static ItchMessage ParseHeaderOnly(
+        ReadOnlySpan<byte> message,
+        byte type,
+        ushort locate,
+        ulong timestamp,
+        int expectedLength)
+    {
+        RequireLength(message, expectedLength);
+        return new ItchMessage(type, locate, timestamp);
+    }
+
+    private static ItchMessage ParseReplace(ReadOnlySpan<byte> message, byte type, ushort locate, ulong timestamp)
+    {
+        RequireLength(message, 35);
+        return new ItchMessage(
+            type,
+            locate,
+            timestamp,
+            BinaryPrimitives.ReadUInt64BigEndian(message.Slice(11, 8)),
+            Shares: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(27, 4)),
+            Price: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(31, 4)),
+            NewOrderReference: BinaryPrimitives.ReadUInt64BigEndian(message.Slice(19, 8)));
     }
 
     private static ItchMessage ParseAdd(ReadOnlySpan<byte> message, byte type, ushort locate, ulong timestamp, bool hasAttribution)
@@ -74,13 +89,19 @@ public static class ItchParser
 
     private static ItchMessage ParseCrossTrade(ReadOnlySpan<byte> message, byte type, ushort locate, ulong timestamp)
     {
-        RequireLength(message, 39);
+        RequireLength(message, 40);
+        var shares = BinaryPrimitives.ReadUInt64BigEndian(message.Slice(11, 8));
+        if (shares > uint.MaxValue)
+        {
+            throw new InvalidDataException($"Cross trade shares {shares} exceed the supported range.");
+        }
+
         return new ItchMessage(
             type,
             locate,
             timestamp,
-            Shares: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(11, 4)),
-            Price: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(23, 4)));
+            Shares: (uint)shares,
+            Price: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(27, 4)));
     }
 
     private static ItchMessage ParseExecution(ReadOnlySpan<byte> message, byte type, ushort locate, ulong timestamp)
@@ -103,8 +124,8 @@ public static class ItchParser
             timestamp,
             BinaryPrimitives.ReadUInt64BigEndian(message.Slice(11, 8)),
             Shares: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(19, 4)),
-            Price: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(24, 4)),
-            Printable: message[23] == (byte)'Y');
+            Price: BinaryPrimitives.ReadUInt32BigEndian(message.Slice(32, 4)),
+            Printable: message[31] == (byte)'Y');
     }
 
     private static ItchMessage ParseCancel(ReadOnlySpan<byte> message, byte type, ushort locate, ulong timestamp)

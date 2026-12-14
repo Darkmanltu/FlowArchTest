@@ -41,6 +41,9 @@ public sealed class ItchProcessor
             case (byte)'D':
                 RemoveOrder(message.OrderReference);
                 return [];
+            case (byte)'U':
+                ReplaceOrder(message.OrderReference, message.NewOrderReference, message.Price, message.Shares);
+                return [];
             case (byte)'P':
             case (byte)'Q':
                 return _aggregator.AddTrade(
@@ -102,6 +105,19 @@ public sealed class ItchProcessor
         if (!_orders.Remove(orderReference))
         {
             throw new InvalidDataException($"Delete references unknown order {orderReference}.");
+        }
+    }
+
+    private void ReplaceOrder(ulong originalReference, ulong newReference, uint price, uint shares)
+    {
+        if (!_orders.Remove(originalReference, out var original))
+        {
+            throw new InvalidDataException($"Replace references unknown order {originalReference}.");
+        }
+
+        if (!_orders.TryAdd(newReference, new OrderState(original.StockLocate, price, shares)))
+        {
+            throw new InvalidDataException($"Replace reuses live order reference {newReference}.");
         }
     }
 

@@ -9,4 +9,5 @@ public readonly record struct ItchMessage(
     uint Shares = 0,
     uint Price = 0,
     string? StockSymbol = null,
-    bool Printable = true);
+    bool Printable = true,
+    ulong NewOrderReference = 0);
