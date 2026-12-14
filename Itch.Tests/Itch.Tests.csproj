@@ -13,5 +13,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Itch.Core\Itch.Core.csproj" />
+    <ProjectReference Include="..\Itch.DataGen\Itch.DataGen.csproj" />
+    <ProjectReference Include="..\Itch.Bench\Itch.Bench.csproj" />
+    <ProjectReference Include="..\Itch.Monolith\Itch.Monolith.csproj" />
+    <ProjectReference Include="..\Itch.Flow\Itch.Flow.csproj" />
   </ItemGroup>
 </Project>

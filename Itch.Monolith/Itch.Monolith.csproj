@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Itch.Core\Itch.Core.csproj" />
+    <ProjectReference Include="..\Itch.Bench\Itch.Bench.csproj" />
   </ItemGroup>
 </Project>

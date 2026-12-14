@@ -1,80 +1,67 @@
 using System.Globalization;
-using Itch.Core;
+using System.Text;
+using Itch.Bench;
+using Itch.Monolith;
 
-if (args.Length != 3 ||
+const string usage =
+    "Usage: Itch.Monolith <itch-file> <output.csv> <window-seconds> [--results path] [--timeline path]";
+
+if (args.Length < 3 || (args.Length - 3) % 2 != 0 ||
     !ulong.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out var windowSeconds) ||
     windowSeconds == 0)
 {
-    Console.Error.WriteLine("Usage: Itch.Monolith <itch-file> <output.csv> <window-seconds>");
+    Console.Error.WriteLine(usage);
+    return 2;
+}
+
+var inputPath = args[0];
+var outputPath = args[1];
+string? resultsPath = Path.Combine("output", "results.csv");
+string? timelinePath = null;
+for (var index = 3; index < args.Length; index += 2)
+{
+    switch (args[index])
+    {
+        case "--results":
+            resultsPath = args[index + 1];
+            break;
+        case "--timeline":
+            timelinePath = args[index + 1];
+            break;
+        default:
+            Console.Error.WriteLine($"Unknown option '{args[index]}'.");
+            Console.Error.WriteLine(usage);
+            return 2;
+    }
+}
+
+if (!File.Exists(inputPath))
+{
+    Console.Error.WriteLine($"Input file '{inputPath}' does not exist.");
     return 2;
 }
 
 var windowNanoseconds = checked(windowSeconds * 1_000_000_000);
-var processor = new ItchProcessor(windowNanoseconds);
-var bars = new List<OhlcBar>();
-
-await using (var input = File.OpenRead(args[0]))
+var outputDirectory = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+if (outputDirectory is not null)
 {
-    while (await ReadMessageAsync(input) is { } messageBytes)
-    {
-        bars.AddRange(processor.Process(ItchParser.Parse(messageBytes)));
-    }
+    Directory.CreateDirectory(outputDirectory);
 }
 
-bars.AddRange(processor.Flush());
-bars.Sort(static (left, right) =>
+var run = BenchRun.Start(new RunInfo("monolith", inputPath, windowSeconds), timelinePath);
+RunCounts counts;
+using (var input = new FileStream(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 0, FileOptions.SequentialScan))
+using (var output = new StreamWriter(outputPath, append: false, new UTF8Encoding(false), 1 << 16))
 {
-    var locateComparison = left.StockLocate.CompareTo(right.StockLocate);
-    return locateComparison != 0
-        ? locateComparison
-        : left.WindowStartNanoseconds.CompareTo(right.WindowStartNanoseconds);
-});
+    counts = MonolithRunner.Run(input, output, windowNanoseconds);
+}
 
-await using var output = new StreamWriter(args[1], append: false, new System.Text.UTF8Encoding(false));
-await output.WriteLineAsync(CsvOutput.Header);
-foreach (var bar in bars)
+var result = run.Stop(counts.Messages, counts.BytesRead, counts.Bars);
+Console.WriteLine(result.Summary());
+if (!string.IsNullOrEmpty(resultsPath))
 {
-    await output.WriteLineAsync(CsvOutput.Format(bar));
+    ResultsCsv.Append(resultsPath, result);
+    Console.WriteLine($"Appended results to {resultsPath}");
 }
 
 return 0;
-
-static async Task<byte[]?> ReadMessageAsync(Stream stream)
-{
-    var high = stream.ReadByte();
-    if (high < 0)
-    {
-        return null;
-    }
-
-    var low = stream.ReadByte();
-    if (low < 0)
-    {
-        throw new EndOfStreamException("ITCH file ends inside a two-byte message length.");
-    }
-
-    var length = (high << 8) | low;
-    if (length < 3)
-    {
-        throw new InvalidDataException($"Invalid ITCH message length: {length}.");
-    }
-
-    var payload = new byte[length];
-    await stream.ReadExactlyAsync(payload);
-    return payload;
-}
-
-internal static class CsvOutput
-{
-    public const string Header = "stock_locate,window_start_ns,open,high,low,close,volume,trade_count";
-
-    public static string Format(OhlcBar bar) => string.Join(',',
-        bar.StockLocate.ToString(CultureInfo.InvariantCulture),
-        bar.WindowStartNanoseconds.ToString(CultureInfo.InvariantCulture),
-        bar.Open.ToString(CultureInfo.InvariantCulture),
-        bar.High.ToString(CultureInfo.InvariantCulture),
-        bar.Low.ToString(CultureInfo.InvariantCulture),
-        bar.Close.ToString(CultureInfo.InvariantCulture),
-        bar.Volume.ToString(CultureInfo.InvariantCulture),
-        bar.TradeCount.ToString(CultureInfo.InvariantCulture));
-}
